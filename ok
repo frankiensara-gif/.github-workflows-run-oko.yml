@@ -1,0 +1,74 @@
+# .github/workflows/run-oko.yml
+name: Run oko.py (Cloud)
+
+on:
+  workflow_dispatch:
+    inputs:
+      count:
+        description: 'Number of accounts to create'
+        required: true
+        default: '5'
+        type: string
+      password:
+        description: 'Account password'
+        required: false
+        default: 'Freed123.0@'
+        type: string
+
+jobs:
+  run:
+    runs-on: windows-latest
+    timeout-minutes: 360
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: |
+          pip install playwright hcaptcha-challenger requests
+          playwright install firefox
+
+      - name: Init accounts file
+        shell: pwsh
+        run: |
+          if (-not (Test-Path inbox_accounts.json)) {
+            '[]' | Out-File inbox_accounts.json -Encoding utf8
+          }
+
+      - name: Run oko.py
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          python oko.py --count ${{ inputs.count }} --password "${{ inputs.password }}" --no-tor
+
+      - name: Commit updated accounts
+        if: always()
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          git config user.name "oko-bot"
+          git config user.email "oko-bot@users.noreply.github.com"
+          git add inbox_accounts.json smtp_accounts.json accounts.txt 2>$null
+          $null = git diff --cached --quiet
+          if ($LASTEXITCODE -ne 0) {
+            git commit -m "oko: batch +${{ inputs.count }} accounts [run ${{ github.run_id }}]"
+            git push
+          }
+
+      - name: Upload accounts artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: accounts-${{ github.run_id }}
+          path: |
+            inbox_accounts.json
+            smtp_accounts.json
+            accounts.txt
+          retention-days: 30
